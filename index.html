@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>실시간 제비뽑기</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f8f9fa; }
+        .container { max-width: 600px; margin-top: 50px; }
+        .slot-card { margin-bottom: 10px; transition: all 0.3s; display: flex; align-items: center; }
+        .slot-waiting { background-color: #e9ecef; color: #6c757d; }
+        .slot-joined { background-color: #cfe2ff; color: #084298; border-color: #b6d4fe; }
+        .slot-submitted { background-color: #d1e7dd; color: #0f5132; border-color: #badbcc; }
+        .winner-card { border: 3px solid #ffc107; background-color: #fff3cd; transform: scale(1.05); }
+        .slot-badge {
+            display: inline-block;
+            width: 80px;
+            text-align: center;
+            background-color: #6c757d;
+            color: white;
+            padding: 5px 10px;
+            border-radius: 20px;
+            margin-right: 15px;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+        .slot-joined .slot-badge { background-color: #0d6efd; }
+        .slot-submitted .slot-badge { background-color: #198754; }
+        .slot-me { border: 2px solid #ffc107; background-color: #fff3cd !important; }
+        .action-container {
+            min-height: 140px; /* Fixed height to prevent layout shift */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container text-center">
+    <!-- Step 1: Setup View -->
+    <div id="setup-view" class="d-none">
+        <h1 class="mb-4">⚙️ 게임 설정</h1>
+        <div class="card p-4 shadow-sm">
+            <div class="mb-3">
+                <label for="input-n" class="form-label">참가 인원수 (N)</label>
+                <input type="number" id="input-n" class="form-control" placeholder="예: 4" min="2">
+            </div>
+            <div class="mb-3">
+                <label for="input-title" class="form-label">주제 (선택)</label>
+                <input type="text" id="input-title" class="form-control" placeholder="예: 커피 내기">
+            </div>
+            <button id="btn-create" class="btn btn-primary w-100">게임 생성</button>
+        </div>
+    </div>
+
+    <!-- Step 2: Main Game View -->
+    <div id="game-view" class="d-none">
+        <h1 id="game-title-display" class="mb-4 fw-bold"></h1>
+        
+        <!-- Game Rules -->
+        <div class="alert alert-info py-2 mb-4" role="alert">
+            <small><strong>💡 Game Rule:</strong> 각자 숫자를 제출하면, <code class="text-dark fw-bold">(모든 숫자의 합)</code>을 <code class="text-dark fw-bold">(총 인원)</code>으로 나눈 나머지에 해당하는 Slot이 당첨됩니다!</small>
+        </div>
+        
+        <!-- Action Container (Fixed Height) -->
+        <div class="action-container mb-4 card p-3 shadow-sm">
+            
+            <!-- Join Form -->
+            <div id="join-area">
+                <h5>참가하기</h5>
+                <div class="input-group">
+                    <input type="text" id="input-name" class="form-control" placeholder="이름을 입력하세요">
+                    <button id="btn-join" class="btn btn-success">입장</button>
+                </div>
+            </div>
+
+            <!-- My Action Area -->
+            <div id="my-action-area" class="d-none">
+                <h5 class="text-primary">나의 비밀 숫자</h5>
+                <div class="input-group">
+                    <input type="number" id="input-secret" class="form-control" placeholder="숫자 입력">
+                    <button id="btn-submit" class="btn btn-primary">제출</button>
+                </div>
+                <small class="text-muted mt-2 d-block">제출하면 수정할 수 없습니다.</small>
+            </div>
+            
+            <!-- My Status Display (After Submit) -->
+            <div id="my-status-display" class="alert alert-success mb-0 d-none">
+                <strong>제출 완료!</strong> 다른 참가자를 기다리는 중...
+            </div>
+
+        </div>
+
+        <!-- Status Board -->
+        <h5 class="text-start mb-3">🎲 참가 현황 (<span id="count-display">0/0</span>)</h5>
+        
+        <!-- Slot Table -->
+        <div class="card shadow-sm">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th scope="col" class="text-center" style="width: 100px;">번호 (Slot)</th>
+                        <th scope="col" class="text-start" style="padding-left: 150px;">이 름</th>
+                        <th scope="col">제출 현황</th>
+                    </tr>
+                </thead>
+                <tbody id="slots-container">
+                    <!-- Slots will be injected here -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Step 3: Result View -->
+    <div id="result-view" class="d-none">
+        <h1 id="result-title" class="mb-4 fw-bold"></h1>
+        <div class="alert alert-warning">
+            <h4>🏆 당첨 결과 발표!</h4>
+            <p class="mb-1 fs-5">제출된 모든 숫자의 합: <strong id="result-sum">0</strong></p>
+            <p class="mb-3">계산식: (합계 % 인원수) = <strong id="result-winner-idx">0</strong></p>
+            <hr>
+            <h3 class="text-center text-danger fw-bold" id="result-winner-msg"></h3>
+        </div>
+        
+        <h5 class="text-start mt-4 mb-3">🎲 참가 내역</h5>
+        
+        <!-- Result Table -->
+        <div class="card shadow-sm">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th scope="col" class="text-center" style="width: 100px;">번호 (Slot)</th>
+                        <th scope="col" class="text-start" style="padding-left: 150px;">이 름</th>
+                        <th scope="col" class="text-center">제출한 숫자</th>
+                    </tr>
+                </thead>
+                <tbody id="result-list">
+                    <!-- Result rows injected here -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+
+    // DOM Elements
+    const setupView = document.getElementById('setup-view');
+    const gameView = document.getElementById('game-view');
+    const resultView = document.getElementById('result-view');
+    
+    // Inputs
+    const inputN = document.getElementById('input-n');
+    const inputTitle = document.getElementById('input-title');
+    const inputName = document.getElementById('input-name');
+    const inputSecret = document.getElementById('input-secret');
+
+    // Display
+    const gameTitleDisplay = document.getElementById('game-title-display');
+    const resultTitleDisplay = document.getElementById('result-title');
+    const slotsContainer = document.getElementById('slots-container');
+    const countDisplay = document.getElementById('count-display');
+    const joinArea = document.getElementById('join-area');
+    const myActionArea = document.getElementById('my-action-area');
+    const myStatusDisplay = document.getElementById('my-status-display');
+    const resultList = document.getElementById('result-list');
+
+    // Local State
+    let mySlot = null;
+    let hasJoined = false;
+    let hasSubmitted = false;
+    let sessionId = localStorage.getItem('draw-app-session-id');
+
+    if (!sessionId) {
+        sessionId = 'sess-' + Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
+        localStorage.setItem('draw-app-session-id', sessionId);
+    }
+
+    // --- Actions ---
+    document.getElementById('btn-create').addEventListener('click', () => {
+        const n = inputN.value;
+        const title = inputTitle.value;
+        if (!n || n < 2) {
+            alert("인원수는 2명 이상이어야 합니다.");
+            return;
+        }
+        socket.emit('setup-game', { n, title });
+    });
+
+    document.getElementById('btn-join').addEventListener('click', () => {
+        const name = inputName.value.trim();
+        if (!name) return alert("이름을 입력해주세요.");
+        
+        localStorage.setItem('draw-app-name', name); // Store name
+        
+        socket.emit('join-game', { name, sessionId });
+        hasJoined = true; 
+    });
+
+    document.getElementById('btn-submit').addEventListener('click', () => {
+        const val = inputSecret.value;
+        if (val === "") return alert("숫자를 입력해주세요.");
+        socket.emit('submit-secret', { value: val, sessionId: sessionId });
+        hasSubmitted = true;
+        updateMyUI();
+    });
+
+    // --- Socket Events ---
+    socket.on('connect', () => {
+        // Always attempt to re-announce session on connection.
+        // This ensures that if we reconnected (new socket ID), the server updates its mapping.
+        if (sessionId) {
+             const storedName = localStorage.getItem('draw-app-name');
+             if (storedName) {
+                 console.log("Re-announcing session on connect...");
+                 socket.emit('join-game', { name: storedName, sessionId });
+             }
+        }
+    });
+
+    socket.on('joined', (data) => {
+        mySlot = data.slot;
+        hasJoined = true;
+        if (data.name) inputName.value = data.name; // Restore name if reconnected
+        if (data.restored) {
+            console.log("Session restored!");
+        }
+        updateMyUI();
+    });
+
+    socket.on('error-msg', (msg) => {
+        alert(msg);
+        hasJoined = false; // Reset if failed
+        updateMyUI();
+    });
+
+    socket.on('game-reset', () => {
+        localStorage.removeItem('draw-app-session-id'); 
+        localStorage.removeItem('draw-app-name');
+        location.reload();
+    });
+
+    socket.on('state-update', (state) => {
+        // Check if we should auto-rejoin (re-announce session)
+        if (state.isSetup && !hasJoined && sessionId) {
+            // We blindly send join request with session ID. 
+            // If server knows us, it restores matches. If not, it adds us IF name is provided (which it isn't here automatically).
+            // Actually, if we refresh, inputName is empty.
+            // But if we are in state.users with this sessionId, we are "already joined".
+            // Implementation detail: Server needs to know "this socket ID is this session ID".
+            // So we MUST emit 'join-game' with Just SessionID? Or Name+SessionID?
+            // If we don't have name, we can't "join" as new.
+            // But if we are re-connecting, we might not need name if server has it.
+            
+            // Let's iterate slots to see if *I* am there?
+            // No, client doesn't know its own session ID matches server data unless we ask.
+            // Safe bet: Try to join with stored name? Or just wait for user to click join?
+            // User requested "refresh shouldn't cancel".
+            // So it MUST be automatic.
+            
+            // Problem: On refresh, we lose `inputName.value`.
+            // We should store name in localStorage too.
+            const storedName = localStorage.getItem('draw-app-name');
+            if (storedName) {
+                // Try auto-join
+                // socket.emit('join-game', { name: storedName, sessionId });
+                // We need to flag this to not spam.
+            }
+        }
+        render(state);
+    });
+
+    let autoJoinAttempted = false;
+
+    function updateMyUI() {
+        if (!hasJoined) {
+            joinArea.classList.remove('d-none');
+            myActionArea.classList.add('d-none');
+            myStatusDisplay.classList.add('d-none');
+        } else if (hasJoined && !hasSubmitted) {
+            joinArea.classList.add('d-none');
+            myActionArea.classList.remove('d-none');
+            myStatusDisplay.classList.add('d-none');
+        } else {
+            joinArea.classList.add('d-none');
+            myActionArea.classList.add('d-none');
+            myStatusDisplay.classList.remove('d-none');
+        }
+    }
+
+    function render(state) {
+        // Auto-join logic
+        if (state.isSetup && !hasJoined && !autoJoinAttempted && sessionId) {
+             const storedName = localStorage.getItem('draw-app-name');
+             if (storedName) {
+                 socket.emit('join-game', { name: storedName, sessionId });
+                 autoJoinAttempted = true; 
+             }
+        }
+
+        // Switch Views
+        if (state.result) {
+            // Result Mode
+            setupView.classList.add('d-none');
+            gameView.classList.add('d-none');
+            resultView.classList.remove('d-none');
+            
+            resultTitleDisplay.textContent = state.config.title;
+            document.getElementById('result-sum').textContent = state.result.sum;
+            document.getElementById('result-winner-idx').textContent = state.result.winnerSlot;
+            
+            // Find winner name
+            const winner = state.result.details.find(u => u.slot === state.result.winnerSlot);
+            const winnerName = winner ? winner.name : "알 수 없음";
+            document.getElementById('result-winner-msg').textContent = `🎉 축하합니다! "${winnerName}"님 당첨! 🎉`;
+
+            // Render Result List with Table
+            resultList.innerHTML = '';
+            
+            const sortedResults = state.result.details.sort((a, b) => a.slot - b.slot);
+            
+            sortedResults.forEach(u => {
+                const tr = document.createElement('tr');
+                const isMe = (u.slot === mySlot);
+                const isWinner = (u.slot === state.result.winnerSlot);
+                
+                // Style Priority: Winner > Me
+                if (isWinner) {
+                    tr.className = 'table-success border-success';
+                    tr.style.borderWidth = '2px';
+                    // If winner is also me, maybe add extra style? default table-success is good.
+                } else if (isMe) {
+                    tr.className = 'table-warning border-warning';
+                    tr.style.borderWidth = '2px';
+                } else {
+                    tr.className = '';
+                }
+
+                const nameDisplay = isMe ? `<strong class="text-dark">${u.name} (나)</strong>` : u.name;
+                // Badge: Relative to the Name Container (Start of text). 
+                // Name starts at margin-left (140px). Badge is -75px from there (at 55px visually).
+                const winnerBadge = isWinner ? 
+                    '<span class="badge bg-warning text-dark position-absolute top-50 translate-middle-y" style="left: -75px;">👑 당첨!</span>' 
+                    : '';
+
+                tr.innerHTML = `
+                    <td class="text-center"><span class="badge bg-secondary rounded-pill" style="width: 80px;">Slot ${u.slot}</span></td>
+                    <td class="text-start">
+                        <div style="margin-left: 140px; position: relative;">
+                            ${winnerBadge}${nameDisplay}
+                        </div>
+                    </td>
+                    <td class="text-center">
+                        <span class="badge bg-primary fs-6">${u.value}</span>
+                    </td>
+                `;
+                resultList.appendChild(tr);
+            });
+
+        } else if (state.isSetup) {
+            // Game Mode
+            setupView.classList.add('d-none');
+            gameView.classList.remove('d-none');
+            resultView.classList.add('d-none');
+
+            gameTitleDisplay.textContent = state.config.title;
+            
+            // Render Slots
+            slotsContainer.innerHTML = '';
+            let joinedCount = 0;
+
+            state.slots.forEach((user, idx) => {
+                const tr = document.createElement('tr');
+                
+                // Check if this is my slot
+                const isMe = (idx === mySlot);
+                if (isMe) {
+                    tr.className = 'table-warning border-warning'; // Bootstrap warning color
+                    tr.style.borderWidth = '2px';
+                    
+                    // Sync Local State with Server
+                    if (user && user.submitted) {
+                        hasSubmitted = true;
+                        updateMyUI();
+                    }
+                }
+
+                if (user) {
+                    joinedCount++;
+                    const nameDisplay = isMe ? `<strong class="text-dark">${user.name} (나)</strong>` : user.name;
+                    
+                    if (user.submitted) {
+                        tr.innerHTML = `
+                            <td class="text-center"><span class="badge bg-success rounded-pill" style="width: 80px;">Slot ${idx}</span></td>
+                            <td class="text-start" style="padding-left: 140px;">${nameDisplay}</td>
+                            <td><span class="badge bg-success-subtle text-success border border-success">제출 완료! ✅</span></td>
+                        `;
+                    } else {
+                        tr.innerHTML = `
+                            <td class="text-center"><span class="badge bg-primary rounded-pill" style="width: 80px;">Slot ${idx}</span></td>
+                            <td class="text-start" style="padding-left: 140px;">${nameDisplay}</td>
+                            <td><span class="badge bg-light text-dark border">고민 중... ⏳</span></td>
+                        `;
+                    }
+                } else {
+                    tr.className = isMe ? 'table-warning' : 'table-light text-muted';
+                    tr.innerHTML = `
+                        <td class="text-center"><span class="badge bg-secondary rounded-pill bg-opacity-50" style="width: 80px;">Slot ${idx}</span></td>
+                        <td class="text-start" style="padding-left: 140px;">-</td>
+                        <td><small>대기 중...</small></td>
+                    `;
+                }
+                slotsContainer.appendChild(tr);
+            });
+
+            countDisplay.textContent = `${joinedCount}/${state.config.N}`;
+            
+            // Ensure UI fits state (e.g. if page refreshed)
+            // Note: simple re-join logic isn't fully robust here (refresh loses socket ID).
+            // But we render the board correctly.
+        } else {
+            // Setup Mode
+            setupView.classList.remove('d-none');
+            gameView.classList.add('d-none');
+            resultView.classList.add('d-none');
+        }
+    }
+</script>
+</body>
+</html>
